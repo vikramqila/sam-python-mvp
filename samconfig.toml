@@ -1,0 +1,33 @@
+# samconfig.toml
+# Defaults for `sam build` and `sam deploy`.
+# Run `sam deploy` and all parameters will be picked up automatically.
+# Override any value on the CLI: e.g. `sam deploy --parameter-overrides Environment=prod`
+
+version = 0.1
+
+[default.global.parameters]
+stack_name = "sam-python-mvp"
+
+[default.build.parameters]
+cached = true
+parallel = true
+
+[default.validate.parameters]
+lint = true
+
+[default.deploy.parameters]
+capabilities         = "CAPABILITY_IAM"
+confirm_changeset    = true
+fail_on_empty_changeset = false
+resolve_s3           = true
+# Set your preferred AWS region below:
+region               = "us-east-1"
+parameter_overrides  = "Environment=dev"
+tags                 = "Project=sam-python-mvp Environment=dev"
+
+[default.sync.parameters]
+watch = true
+
+[default.logs.parameters]
+# Default log tail (override with --name)
+include_traces = true

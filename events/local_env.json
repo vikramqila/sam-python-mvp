@@ -1,0 +1,9 @@
+{
+    "ProducerFunction": {
+        "QUEUE_URL": "http://localhost:4566/000000000000/sam-mvp-queue-dev",
+        "LOG_LEVEL": "DEBUG"
+    },
+    "ConsumerFunction": {
+        "LOG_LEVEL": "DEBUG"
+    }
+}

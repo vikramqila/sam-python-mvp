@@ -1,0 +1,28 @@
+{
+    "version": "2.0",
+    "routeKey": "POST /send",
+    "rawPath": "/dev/send",
+    "rawQueryString": "",
+    "headers": {
+        "content-type": "application/json",
+        "accept": "*/*"
+    },
+    "requestContext": {
+        "accountId": "123456789012",
+        "apiId": "local",
+        "http": {
+            "method": "POST",
+            "path": "/dev/send",
+            "protocol": "HTTP/1.1",
+            "sourceIp": "127.0.0.1",
+            "userAgent": "curl/8.0"
+        },
+        "requestId": "local-test-request-id",
+        "routeKey": "POST /send",
+        "stage": "dev",
+        "time": "02/Mar/2026:21:18:51 +0000",
+        "timeEpoch": 1740953931
+    },
+    "body": "{\"message\": \"hello from local test\", \"priority\": \"high\"}",
+    "isBase64Encoded": false
+}

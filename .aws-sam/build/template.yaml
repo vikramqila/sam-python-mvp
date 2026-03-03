@@ -1,0 +1,165 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: 'sam-python-mvp API Gateway -> Producer Lambda -> SQS -> Consumer Lambda
+
+  '
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+    - arm64
+    MemorySize: 1024
+    Timeout: 30
+    Environment:
+      Variables:
+        POWERTOOLS_SERVICE_NAME: sam-python-mvp
+        LOG_LEVEL: INFO
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+    - dev
+    - staging
+    - prod
+    Description: Deployment environment name
+Resources:
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: sam-mvp-dlq-${Environment}
+      MessageRetentionPeriod: 1209600
+      Tags:
+      - Key: Environment
+        Value:
+          Ref: Environment
+      - Key: Project
+        Value: sam-python-mvp
+  MessageQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName:
+        Fn::Sub: sam-mvp-queue-${Environment}
+      VisibilityTimeout: 90
+      MessageRetentionPeriod: 86400
+      RedrivePolicy:
+        deadLetterTargetArn:
+          Fn::GetAtt:
+          - DeadLetterQueue
+          - Arn
+        maxReceiveCount: 3
+      Tags:
+      - Key: Environment
+        Value:
+          Ref: Environment
+      - Key: Project
+        Value: sam-python-mvp
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName:
+        Ref: Environment
+      Description: HTTP API for sam-python-mvp
+      Tags:
+        Environment:
+          Ref: Environment
+        Project: sam-python-mvp
+  ProducerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: sam-mvp-producer-${Environment}
+      CodeUri: ProducerFunction
+      Handler: app.lambda_handler
+      Description: Receives API requests and enqueues messages to SQS
+      Environment:
+        Variables:
+          QUEUE_URL:
+            Ref: MessageQueue
+      Policies:
+      - SQSSendMessagePolicy:
+          QueueName:
+            Fn::GetAtt:
+            - MessageQueue
+            - QueueName
+      Events:
+        SendMessage:
+          Type: HttpApi
+          Properties:
+            ApiId:
+              Ref: HttpApi
+            Path: /send
+            Method: POST
+      Tags:
+        Environment:
+          Ref: Environment
+        Project: sam-python-mvp
+    Metadata:
+      SamResourceId: ProducerFunction
+  ConsumerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName:
+        Fn::Sub: sam-mvp-consumer-${Environment}
+      CodeUri: ConsumerFunction
+      Handler: app.lambda_handler
+      Description: Processes messages from SQS queue
+      Policies:
+      - SQSPollerPolicy:
+          QueueName:
+            Fn::GetAtt:
+            - MessageQueue
+            - QueueName
+      Events:
+        SQSTrigger:
+          Type: SQS
+          Properties:
+            Queue:
+              Fn::GetAtt:
+              - MessageQueue
+              - Arn
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            FunctionResponseTypes:
+            - ReportBatchItemFailures
+      Tags:
+        Environment:
+          Ref: Environment
+        Project: sam-python-mvp
+    Metadata:
+      SamResourceId: ConsumerFunction
+Outputs:
+  ApiEndpoint:
+    Description: HTTP API endpoint URL
+    Value:
+      Fn::Sub: https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}/send
+    Export:
+      Name:
+        Fn::Sub: sam-mvp-api-endpoint-${Environment}
+  QueueUrl:
+    Description: SQS Queue URL
+    Value:
+      Ref: MessageQueue
+    Export:
+      Name:
+        Fn::Sub: sam-mvp-queue-url-${Environment}
+  DeadLetterQueueUrl:
+    Description: Dead Letter Queue URL
+    Value:
+      Ref: DeadLetterQueue
+    Export:
+      Name:
+        Fn::Sub: sam-mvp-dlq-url-${Environment}
+  ProducerFunctionArn:
+    Description: Producer Lambda ARN
+    Value:
+      Fn::GetAtt:
+      - ProducerFunction
+      - Arn
+  ConsumerFunctionArn:
+    Description: Consumer Lambda ARN
+    Value:
+      Fn::GetAtt:
+      - ConsumerFunction
+      - Arn

@@ -1,0 +1,163 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  sam-python-mvp
+  API Gateway -> Producer Lambda -> SQS -> Consumer Lambda
+
+Globals:
+  Function:
+    # ────────────────────────────────────────────────────────────
+    # Cold-start optimisation
+    #   • arm64 (Graviton2): ~20% better price-perf for Python
+    #   • 1024 MB: more vCPU share → faster init & execution
+    #   • Python 3.12: fastest available Python runtime on Lambda
+    #   • Short timeout keeps queue processing predictable
+    # ────────────────────────────────────────────────────────────
+    Runtime: python3.12
+    Architectures:
+      - arm64
+    MemorySize: 1024
+    Timeout: 30
+    Environment:
+      Variables:
+        POWERTOOLS_SERVICE_NAME: sam-python-mvp
+        LOG_LEVEL: INFO
+    # ── Optional: Provisioned Concurrency (eliminates cold starts entirely) ──
+    # Uncomment the block below AFTER first deploy (alias must exist first).
+    # AutoPublishAlias: live
+    # ProvisionedConcurrencyConfig:
+    #   ProvisionedConcurrentExecutions: 2
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues: [dev, staging, prod]
+    Description: Deployment environment name
+
+Resources:
+
+  # ──────────────────────────────────────────────
+  # Dead Letter Queue
+  # ──────────────────────────────────────────────
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "sam-mvp-dlq-${Environment}"
+      MessageRetentionPeriod: 1209600  # 14 days
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: sam-python-mvp
+
+  # ──────────────────────────────────────────────
+  # Main SQS Queue
+  # ──────────────────────────────────────────────
+  MessageQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "sam-mvp-queue-${Environment}"
+      VisibilityTimeout: 90        # must be >= 6 × Lambda timeout
+      MessageRetentionPeriod: 86400  # 1 day
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 3
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: sam-python-mvp
+
+  # ──────────────────────────────────────────────
+  # HTTP API Gateway (v2 — lower latency than REST API v1)
+  # ──────────────────────────────────────────────
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref Environment
+      Description: HTTP API for sam-python-mvp
+      Tags:
+        Environment: !Ref Environment
+        Project: sam-python-mvp
+
+  # ──────────────────────────────────────────────
+  # Producer Lambda: receives HTTP request → sends to SQS
+  # ──────────────────────────────────────────────
+  ProducerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "sam-mvp-producer-${Environment}"
+      CodeUri: producer_lambda/
+      Handler: app.lambda_handler
+      Description: Receives API requests and enqueues messages to SQS
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref MessageQueue
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt MessageQueue.QueueName
+      Events:
+        SendMessage:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /send
+            Method: POST
+      Tags:
+        Environment: !Ref Environment
+        Project: sam-python-mvp
+
+  # ──────────────────────────────────────────────
+  # Consumer Lambda: triggered by SQS → processes messages
+  # ──────────────────────────────────────────────
+  ConsumerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "sam-mvp-consumer-${Environment}"
+      CodeUri: consumer_lambda/
+      Handler: app.lambda_handler
+      Description: Processes messages from SQS queue
+      Policies:
+        - SQSPollerPolicy:
+            QueueName: !GetAtt MessageQueue.QueueName
+      Events:
+        SQSTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt MessageQueue.Arn
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+            # Report individual failures — prevents whole-batch retries
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+      Tags:
+        Environment: !Ref Environment
+        Project: sam-python-mvp
+
+Outputs:
+  ApiEndpoint:
+    Description: HTTP API endpoint URL
+    Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/${Environment}/send"
+    Export:
+      Name: !Sub "sam-mvp-api-endpoint-${Environment}"
+
+  QueueUrl:
+    Description: SQS Queue URL
+    Value: !Ref MessageQueue
+    Export:
+      Name: !Sub "sam-mvp-queue-url-${Environment}"
+
+  DeadLetterQueueUrl:
+    Description: Dead Letter Queue URL
+    Value: !Ref DeadLetterQueue
+    Export:
+      Name: !Sub "sam-mvp-dlq-url-${Environment}"
+
+  ProducerFunctionArn:
+    Description: Producer Lambda ARN
+    Value: !GetAtt ProducerFunction.Arn
+
+  ConsumerFunctionArn:
+    Description: Consumer Lambda ARN
+    Value: !GetAtt ConsumerFunction.Arn
