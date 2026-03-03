@@ -1,4 +1,4 @@
-# sam-python-mvp
+# sam-python-mvp.
 
 > **API Gateway → Producer Lambda → SQS → Consumer Lambda**
 > Built with AWS SAM · Python 3.12 · Graviton2 (arm64) · Optimised for low cold starts
